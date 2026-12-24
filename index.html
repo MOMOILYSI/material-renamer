@@ -64,8 +64,8 @@
   }
   input:focus, select:focus { outline: 2px solid #bfdbfe; border-color: var(--accent); }
   code { background: #f1f5f9; border-radius: 4px; padding: 1px 5px; font-size: 12px; }
-  .vars { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
-  .vars button { padding: 3px 8px; font-size: 12px; color: var(--accent); border-color: #bfdbfe; background: #eff6ff; }
+  .vars { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 10px; }
+  .vars button { padding: 3px 6px; font-size: 12px; color: var(--accent); border-color: #bfdbfe; background: #eff6ff; }
   .vars button:hover { border-color: var(--accent); }
   .bar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
   .bar h2 { margin: 0; font-size: 15px; }
@@ -83,6 +83,15 @@
   }
   button.del svg { display: block; width: 14px; height: 14px; }
   button.del:hover:not(:disabled) { color: var(--danger); border-color: #fecaca; background: var(--danger-bg); }
+  .cp, .nm {
+    background: none; border: 0; padding: 2px 5px; margin: -2px -5px;
+    font: inherit; color: inherit; text-align: left; border-radius: 6px; cursor: pointer;
+    word-break: break-all;
+  }
+  .cp:hover:not(:disabled) { background: #f1f5f9; color: var(--text); }
+  .cp.copied { background: var(--ok-bg); color: var(--ok); }
+  .nm { text-decoration: underline dashed transparent; text-underline-offset: 3px; }
+  .nm:hover:not(:disabled) { background: #eff6ff; text-decoration-color: currentColor; }
   .thumb { display: block; width: 44px; height: 44px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); background: #f1f5f9; cursor: zoom-in; }
   .thumb-none {
     display: flex; align-items: center; justify-content: center;
@@ -106,6 +115,25 @@
   }
   .lb-close svg { display: block; width: 18px; height: 18px; }
   .lb-close:hover:not(:disabled) { background: rgba(255, 255, 255, .24); border-color: #fff; }
+  .modal {
+    position: fixed; inset: 0; z-index: 110;
+    background: rgba(15, 23, 42, .55);
+    display: flex; align-items: center; justify-content: center; padding: 20px;
+  }
+  .modal[hidden] { display: none; }
+  .modal-card {
+    background: var(--card); border-radius: 12px; padding: 20px; width: 100%; max-width: 440px;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, .25);
+  }
+  .modal-card h3 { margin: 0 0 6px; font-size: 16px; }
+  .modal-card .sub-line { margin: 0 0 12px; font-size: 12px; color: var(--muted); word-break: break-all; }
+  .modal-err { margin: 8px 0 0; min-height: 18px; font-size: 12px; color: var(--danger); }
+  .modal-card .actions { margin-top: 12px; justify-content: flex-end; }
+  .tpl-row { display: flex; gap: 8px; }
+  .tpl-row input { flex: 1; min-width: 0; }
+  #btnApply { flex: none; padding: 8px 18px; white-space: nowrap; }
+  #btnApply.dirty { background: var(--accent); border-color: var(--accent); color: #fff; box-shadow: 0 0 0 3px #dbeafe; }
+  #btnApply.dirty:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
   .meta { color: var(--muted); font-size: 12px; white-space: nowrap; }
   .hint { font-size: 12px; color: var(--muted); margin: 10px 0 0; }
   .status { margin-top: 12px; font-size: 13px; min-height: 20px; }
@@ -142,7 +170,10 @@
     <div class="row">
       <div class="field grow">
         <label for="tpl">命名模板</label>
-        <input id="tpl" value="{date}_{seq}" spellcheck="false">
+        <div class="tpl-row">
+          <input id="tpl" value="{date}_{seq}" spellcheck="false">
+          <button type="button" id="btnApply" title="按当前模板重新生成新文件名预览">应用</button>
+        </div>
         <div class="vars">
           <button type="button" data-v="{date}">日期 {date}</button>
           <button type="button" data-v="{seq}">序号 {seq}</button>
@@ -169,7 +200,7 @@
         <input id="seqPad" type="number" value="2" min="1" max="5">
       </div>
     </div>
-    <p class="hint">扩展名自动保留；模板里不必写 <code>{ext}</code>。若新文件名重复，会自动追加 <code>_2</code>、<code>_3</code>。</p>
+    <p class="hint">改完模板或日期/序号设置后点「应用」才会刷新预览列表。扩展名自动保留；模板里不必写 <code>{ext}</code>。若新文件名重复，会自动追加 <code>_2</code>、<code>_3</code>。列表中点原文件名可复制，点新文件名可手动修改。</p>
   </div>
 
   <div class="card">
@@ -196,10 +227,30 @@
   </figure>
 </div>
 
+<div class="modal" id="nameModal" hidden>
+  <form class="modal-card" id="nameForm" novalidate>
+    <h3>修改新文件名</h3>
+    <p class="sub-line" id="nameModalSub"></p>
+    <input id="nameInput" spellcheck="false" autocomplete="off" aria-label="新文件名">
+    <p class="modal-err" id="nameErr" role="alert"></p>
+    <div class="actions">
+      <button type="button" id="nameReset">恢复模板名</button>
+      <button type="button" id="nameCancel">取消</button>
+      <button type="submit" class="primary">确定</button>
+    </div>
+  </form>
+</div>
+
 <script>
 (() => {
   const $ = id => document.getElementById(id);
-  const state = { items: [], canRename: false };
+  const state = { items: [], canRename: false, applied: null };
+  const readControls = () => ({
+    tpl: $('tpl').value,
+    dateFmt: $('dateFmt').value,
+    seqStart: $('seqStart').value,
+    seqPad: $('seqPad').value
+  });
 
   const pad = (n, len) => String(n).padStart(len, '0');
   const fmtDate = (ts, fmt) => {
@@ -584,30 +635,38 @@
   }
 
   function computeNames() {
-    const tpl = $('tpl').value;
-    const start = Math.max(0, parseInt($('seqStart').value, 10) || 0);
-    const padLen = Math.min(5, Math.max(1, parseInt($('seqPad').value, 10) || 1));
-    const dateFmt = $('dateFmt').value;
+    const { tpl, dateFmt, seqStart, seqPad } = state.applied || readControls();
+    const start = Math.max(0, parseInt(seqStart, 10) || 0);
+    const padLen = Math.min(5, Math.max(1, parseInt(seqPad, 10) || 1));
     const used = new Set();
     state.items.forEach((it, idx) => {
-      const vars = {
-        '{date}': fmtDate(it.file.lastModified, dateFmt),
-        '{seq}': pad(start + idx, padLen),
-        '{name}': it.base,
-        '{duration}': it.duration || '',
-        '{width}': it.width || '',
-        '{height}': it.height || '',
-        '{width}x{height}': it.width ? `${it.width}x${it.height}` : ''
-      };
-      let stem = tpl
-        .replace(/\{width\}x\{height\}/g, it.width ? `${it.width}x${it.height}` : '')
-        .replace(/\{(date|seq|name|duration|width|height)\}/g, m => vars[m] || '');
-      stem = safeName(stem.replace(/\s*_\s*/g, '_').replace(/^_+|_+$/g, ''));
-      if (!stem) stem = it.base;
-      let candidate = stem + it.ext;
+      let stem, ext;
+      if (it.customName) {
+        const dot = it.customName.lastIndexOf('.');
+        const hasExt = dot > 0;
+        stem = hasExt ? it.customName.slice(0, dot) : it.customName;
+        ext = hasExt ? it.customName.slice(dot) : '';
+      } else {
+        const vars = {
+          '{date}': fmtDate(it.file.lastModified, dateFmt),
+          '{seq}': pad(start + idx, padLen),
+          '{name}': it.base,
+          '{duration}': it.duration || '',
+          '{width}': it.width || '',
+          '{height}': it.height || '',
+          '{width}x{height}': it.width ? `${it.width}x${it.height}` : ''
+        };
+        stem = tpl
+          .replace(/\{width\}x\{height\}/g, it.width ? `${it.width}x${it.height}` : '')
+          .replace(/\{(date|seq|name|duration|width|height)\}/g, m => vars[m] || '');
+        stem = safeName(stem.replace(/\s*_\s*/g, '_').replace(/^_+|_+$/g, ''));
+        if (!stem) stem = it.base;
+        ext = it.ext;
+      }
+      let candidate = stem + ext;
       let n = 2;
       while (used.has(candidate.toLowerCase())) {
-        candidate = `${stem}_${n}${it.ext}`;
+        candidate = `${stem}_${n}${ext}`;
         n++;
       }
       used.add(candidate.toLowerCase());
@@ -636,8 +695,8 @@
       return `<tr class="${it.conflict ? 'conflict' : ''}">
         <td class="meta">${i + 1}</td>
         <td class="pv">${preview}</td>
-        <td>${escapeHtml(it.name)}</td>
-        <td class="new-name">${escapeHtml(it.newName)}</td>
+        <td><button type="button" class="cp" data-i="${i}" title="点击复制原文件名" aria-label="复制原文件名 ${escapeHtml(it.name)}">${escapeHtml(it.name)}</button></td>
+        <td class="new-name"><button type="button" class="nm" data-i="${i}" title="${it.customName ? '手动命名，点击修改' : '点击修改新文件名'}" aria-label="修改新文件名 ${escapeHtml(it.newName)}">${escapeHtml(it.newName)}</button></td>
         <td class="meta">${escapeHtml(info)}</td>
         <td class="op"><button type="button" class="del" data-i="${i}" title="从列表移除" aria-label="移除 ${escapeHtml(it.name)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button></td>
       </tr>`;
@@ -648,6 +707,33 @@
   }
 
   const escapeHtml = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  function updateDirty() {
+    const cur = readControls();
+    const dirty = Object.keys(cur).some(k => cur[k] !== (state.applied || {})[k]);
+    $('btnApply').classList.toggle('dirty', dirty);
+    return dirty;
+  }
+
+  async function copyText(text) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (_) {}
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.cssText = 'position:fixed;top:-1000px;left:-1000px;opacity:0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
+    } catch (_) { return false; }
+  }
 
   // ---- 零依赖 ZIP 打包（STORE 模式，不压缩）----
   const crcTable = (() => {
@@ -729,10 +815,35 @@
   }
 
   // ---- 事件绑定 ----
-  ['tpl', 'dateFmt', 'seqStart', 'seqPad'].forEach(id => $(id).addEventListener('input', render));
+  state.applied = readControls();
+  const templateEdited = () => {
+    const dirty = updateDirty();
+    if (!state.items.length) return;
+    if (dirty) setStatus('模板已修改，点击「应用」更新预览');
+    else setStatus('模板设置与当前预览一致');
+  };
+  ['tpl', 'dateFmt', 'seqStart', 'seqPad'].forEach(id => $(id).addEventListener('input', templateEdited));
   document.querySelectorAll('.vars button').forEach(b =>
-    b.addEventListener('click', () => { $('tpl').value += b.dataset.v; render(); })
+    b.addEventListener('click', () => {
+      const tplInput = $('tpl');
+      tplInput.value += b.dataset.v;
+      tplInput.focus();
+      tplInput.setSelectionRange(tplInput.value.length, tplInput.value.length);
+      templateEdited();
+    })
   );
+  $('btnApply').addEventListener('click', () => {
+    state.applied = readControls();
+    render();
+    updateDirty();
+    if (!state.items.length) {
+      setStatus('已应用模板，选入文件后按此命名', 'ok');
+    } else if (!state.applied.tpl.trim()) {
+      setStatus(`已应用模板（模板为空，按原文件名输出），更新 ${state.items.length} 个`, 'ok');
+    } else {
+      setStatus(`已应用模板，更新 ${state.items.length} 个新文件名`, 'ok');
+    }
+  });
   $('btnFiles').addEventListener('click', () => $('fileInput').click());
   $('btnDir').addEventListener('click', () => {
     if (window.showDirectoryPicker) {
@@ -768,12 +879,91 @@
   lb.addEventListener('click', e => {
     if (e.target === lb || e.target.closest('.lb-close')) closeLightbox();
   });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeLightbox(); });
+  const modal = $('nameModal'), nameInput = $('nameInput'), nameErr = $('nameErr');
+  let editingIdx = -1;
+  function openNameModal(i) {
+    const it = state.items[i];
+    if (!it) return;
+    editingIdx = i;
+    $('nameModalSub').textContent = it.ext
+      ? `原文件名：${it.name} · 扩展名保持 ${it.ext}，只需改主名`
+      : `原文件名：${it.name}（无扩展名）`;
+    nameInput.value = it.newName;
+    nameErr.textContent = '';
+    $('nameReset').hidden = !it.customName;
+    modal.hidden = false;
+    document.body.style.overflow = 'hidden';
+    nameInput.focus();
+    const end = it.ext && it.newName.toLowerCase().endsWith(it.ext.toLowerCase())
+      ? it.newName.length - it.ext.length
+      : it.newName.length;
+    nameInput.setSelectionRange(0, end);
+  }
+  function closeNameModal() {
+    if (modal.hidden) return;
+    modal.hidden = true;
+    editingIdx = -1;
+    if (lb.hidden) document.body.style.overflow = '';
+  }
+  modal.addEventListener('click', e => { if (e.target === modal) closeNameModal(); });
+  $('nameCancel').addEventListener('click', closeNameModal);
+  $('nameReset').addEventListener('click', () => {
+    const it = state.items[editingIdx];
+    if (!it) return closeNameModal();
+    it.customName = '';
+    closeNameModal();
+    render();
+    setStatus(`已恢复模板命名「${it.newName}」`, 'ok');
+  });
+  $('nameForm').addEventListener('submit', e => {
+    e.preventDefault();
+    const it = state.items[editingIdx];
+    if (!it) return closeNameModal();
+    let name = nameInput.value.trim();
+    const fail = msg => { nameErr.textContent = msg; nameInput.focus(); };
+    if (!name) return fail('文件名不能为空');
+    if (name === '.' || name === '..') return fail('文件名无效');
+    if (/[\\/:*?"<>|\u0000-\u001f]/.test(name)) return fail('文件名不能包含 \\ / : * ? " < > | 这些字符');
+    const ext = it.ext || '';
+    if (ext && !name.toLowerCase().endsWith(ext.toLowerCase())) name += ext;
+    if (name.length > 255) return fail('文件名过长（最多 255 个字符）');
+    const dupIdx = state.items.findIndex((o, j) => j !== editingIdx && o.newName.toLowerCase() === name.toLowerCase());
+    if (dupIdx !== -1) return fail(`与第 ${dupIdx + 1} 行的新文件名重复，请换一个`);
+    const prev = it.newName;
+    it.customName = name;
+    closeNameModal();
+    render();
+    setStatus(prev === it.newName ? `新文件名保持不变「${it.newName}」` : `已将新文件名改为「${it.newName}」`, 'ok');
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    if (!modal.hidden) closeNameModal();
+    else closeLightbox();
+  });
   $('tableWrap').addEventListener('click', e => {
     const img = e.target.closest('img.thumb');
     if (img) {
       const i = Number(img.dataset.i);
       if (Number.isInteger(i) && i >= 0 && i < state.items.length) openLightbox(state.items[i]);
+      return;
+    }
+    const cp = e.target.closest('button.cp');
+    if (cp) {
+      const i = Number(cp.dataset.i);
+      const it = state.items[i];
+      if (!it) return;
+      copyText(it.name).then(ok => {
+        if (!ok) return setStatus(`复制失败，请手动选中文本复制：${it.name}`, 'err');
+        setStatus(`已复制原文件名「${it.name}」`, 'ok');
+        cp.classList.add('copied');
+        setTimeout(() => cp.classList.remove('copied'), 900);
+      });
+      return;
+    }
+    const nm = e.target.closest('button.nm');
+    if (nm) {
+      const i = Number(nm.dataset.i);
+      if (Number.isInteger(i) && i >= 0 && i < state.items.length) openNameModal(i);
       return;
     }
     const btn = e.target.closest('button.del');
