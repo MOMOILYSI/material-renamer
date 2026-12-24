@@ -354,8 +354,30 @@
     return out;
   }
 
+  const isVideoLike = file => /^video\//.test(file.type) || /\.(webm|mp4|mov|m4v|avi|mkv)$/i.test(file.name);
+  const isImageLike = file => /^image\//.test(file.type) || /\.(png|jpe?g|webp|gif|bmp|avif|svg)$/i.test(file.name);
+
+  async function readImageMeta(file) {
+    try {
+      if (typeof createImageBitmap === 'function') {
+        const bmp = await createImageBitmap(file);
+        const w = bmp.width, h = bmp.height;
+        bmp.close();
+        if (w && h) return { width: w, height: h };
+      }
+    } catch (_) {}
+    return new Promise(resolve => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      const done = data => { URL.revokeObjectURL(url); resolve(data); };
+      img.onload = () => done({ width: img.naturalWidth, height: img.naturalHeight });
+      img.onerror = () => done({});
+      img.src = url;
+    });
+  }
+
   async function readVideoMeta(file) {
-    if (!/^video\//.test(file.type) && !/\.(webm|mp4|mov|m4v|avi|mkv|m4a)$/i.test(file.name)) return {};
+    if (!isVideoLike(file) && !/\.m4a$/i.test(file.name)) return {};
     let meta = {};
     try {
       const head = new Uint8Array(await file.slice(0, Math.min(file.size, 2 * 1024 * 1024)).arrayBuffer());
@@ -423,14 +445,14 @@
     state.dirHandle = dirHandle;
     state.canRename = Boolean(dirHandle && items.every(i => i.handle));
     if (items.length) {
-      setStatus('正在读取视频元数据…');
+      setStatus('正在读取素材信息…');
       await Promise.all(items.map(async it => {
-        const meta = await readVideoMeta(it.file);
+        const meta = isImageLike(it.file) ? await readImageMeta(it.file) : await readVideoMeta(it.file);
         Object.assign(it, meta);
       }));
       const missing = items.filter(it =>
-        (/^video\//.test(it.file.type) || /\.(webm|mp4|mov|m4v|avi|mkv)$/i.test(it.name)) &&
-        (!it.duration || !it.width)
+        (isVideoLike(it.file) && (!it.duration || !it.width)) ||
+        (isImageLike(it.file) && !it.width)
       ).length;
       setStatus(`已载入 ${items.length} 个文件${missing ? `（${missing} 个未能读出时长/分辨率）` : ''}${state.canRename ? '，可以就地重命名' : ''}`, missing ? '' : 'ok');
     } else {
