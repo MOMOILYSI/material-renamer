@@ -75,6 +75,12 @@
   th { font-size: 12px; color: var(--muted); font-weight: 600; }
   .new-name { font-weight: 600; color: var(--accent); }
   tr.conflict .new-name { color: var(--danger); }
+  td.op { text-align: center; }
+  button.del {
+    padding: 1px 8px; line-height: 1.4; font-size: 16px;
+    color: var(--muted); border-color: transparent; background: transparent;
+  }
+  button.del:hover:not(:disabled) { color: var(--danger); border-color: #fecaca; background: var(--danger-bg); }
   .meta { color: var(--muted); font-size: 12px; white-space: nowrap; }
   .hint { font-size: 12px; color: var(--muted); margin: 10px 0 0; }
   .status { margin-top: 12px; font-size: 13px; min-height: 20px; }
@@ -104,7 +110,7 @@
       <input type="file" id="fileInput" multiple hidden>
       <input type="file" id="dirInput" webkitdirectory multiple hidden>
     </div>
-    <p class="hint">建议单批 ≤ 200 个文件、总体积 ≤ 500 MB。仅处理所选目录的第一层文件。</p>
+    <p class="hint">建议单批 ≤ 200 个文件、总体积 ≤ 500 MB。可分批多次选择，新文件会追加到列表（重复的自动跳过）；每行右侧 × 可单独移除。仅处理所选目录的第一层文件。</p>
   </div>
 
   <div class="card">
@@ -160,7 +166,7 @@
 <script>
 (() => {
   const $ = id => document.getElementById(id);
-  const state = { items: [], dirHandle: null, canRename: false };
+  const state = { items: [], canRename: false };
 
   const pad = (n, len) => String(n).padStart(len, '0');
   const fmtDate = (ts, fmt) => {
@@ -477,12 +483,13 @@
   }
 
   async function addEntries(entries, dirHandle = null) {
-    const items = [];
+    const fresh = [];
     for (const entry of entries) {
       const file = entry instanceof File ? entry : await entry.getFile();
-      items.push({
+      fresh.push({
         file,
         handle: entry instanceof File ? null : entry,
+        dirHandle: entry instanceof File ? null : dirHandle,
         name: file.name,
         ext: extOf(file.name),
         base: baseOf(file.name),
@@ -493,23 +500,48 @@
         height: 0
       });
     }
-    state.items = items;
-    state.dirHandle = dirHandle;
-    state.canRename = Boolean(dirHandle && items.every(i => i.handle));
-    if (items.length) {
+    // 追加而不是覆盖；已存在的同一文件跳过（目录项按 isSameEntry 精确判断）
+    const added = [];
+    let skipped = 0;
+    for (const it of fresh) {
+      let dup = false;
+      if (it.handle) {
+        for (const old of state.items) {
+          if (old.handle && old.name === it.name && old.file.size === it.file.size) {
+            try { if (await it.handle.isSameEntry(old.handle)) { dup = true; break; } } catch (_) {}
+          }
+        }
+      } else {
+        dup = state.items.some(old =>
+          !old.handle && old.name === it.name && old.file.size === it.file.size && old.file.lastModified === it.file.lastModified
+        );
+      }
+      if (dup) skipped++; else added.push(it);
+    }
+    if (!fresh.length) {
+      setStatus('所选目录中没有文件');
+      render();
+      return;
+    }
+    state.items.push(...added);
+    if (added.length) {
       setStatus('正在读取素材信息…');
-      await Promise.all(items.map(async it => {
+      await Promise.all(added.map(async it => {
         const meta = isImageLike(it.file) ? await readImageMeta(it.file) : await readVideoMeta(it.file);
         Object.assign(it, meta);
       }));
-      const missing = items.filter(it =>
-        (isVideoLike(it.file) && (!it.duration || !it.width)) ||
-        (isImageLike(it.file) && !it.width)
-      ).length;
-      setStatus(`已载入 ${items.length} 个文件${missing ? `（${missing} 个未能读出时长/分辨率）` : ''}${state.canRename ? '，可以就地重命名' : ''}`, missing ? '' : 'ok');
-    } else {
-      setStatus('所选目录中没有文件');
     }
+    const items = state.items;
+    state.canRename = Boolean(items.length && items.every(i => i.handle && i.dirHandle));
+    const missing = items.filter(it =>
+      (isVideoLike(it.file) && (!it.duration || !it.width)) ||
+      (isImageLike(it.file) && !it.width)
+    ).length;
+    const addedNote = !added.length && skipped ? `（${skipped} 个已在列表中，未重复添加）` : skipped ? `（新增 ${added.length} 个，跳过重复 ${skipped} 个）` : '';
+    setStatus(
+      `已载入 ${items.length} 个文件${addedNote}${missing ? `（${missing} 个未能读出时长/分辨率）` : ''}${state.canRename ? '，可以就地重命名' : ''}`,
+      missing || !added.length ? '' : 'ok'
+    );
     render();
   }
 
@@ -549,6 +581,7 @@
   function render() {
     computeNames();
     const items = state.items;
+    state.canRename = Boolean(items.length && items.every(i => i.handle && i.dirHandle));
     $('count').textContent = items.length ? `(${items.length} 个)` : '';
     $('btnZip').disabled = !items.length;
     $('btnRename').disabled = !(items.length && state.canRename);
@@ -564,10 +597,11 @@
         <td>${escapeHtml(it.name)}</td>
         <td class="new-name">${escapeHtml(it.newName)}</td>
         <td class="meta">${escapeHtml(info)}</td>
+        <td class="op"><button type="button" class="del" data-i="${i}" title="从列表移除" aria-label="移除 ${escapeHtml(it.name)}">×</button></td>
       </tr>`;
     }).join('');
     $('tableWrap').innerHTML = `<table><thead><tr>
-      <th style="width:36px">#</th><th>原文件名</th><th>新文件名</th><th style="width:160px">信息</th>
+      <th style="width:36px">#</th><th>原文件名</th><th>新文件名</th><th style="width:160px">信息</th><th style="width:44px">操作</th>
     </tr></thead><tbody>${rows}</tbody></table>`;
   }
 
@@ -671,8 +705,22 @@
       $('dirInput').click();
     }
   });
-  $('fileInput').addEventListener('change', e => addEntries([...e.target.files]));
-  $('dirInput').addEventListener('change', e => addEntries([...e.target.files]));
+  $('fileInput').addEventListener('change', e => { const files = [...e.target.files]; e.target.value = ''; addEntries(files); });
+  $('dirInput').addEventListener('change', e => { const files = [...e.target.files]; e.target.value = ''; addEntries(files); });
+  $('tableWrap').addEventListener('click', e => {
+    const btn = e.target.closest('button.del');
+    if (!btn) return;
+    const idx = Number(btn.dataset.i);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= state.items.length) return;
+    const [removed] = state.items.splice(idx, 1);
+    if (!state.items.length) {
+      $('fileInput').value = ''; $('dirInput').value = '';
+      setStatus(`已移除「${removed.name}」，列表已清空`);
+    } else {
+      setStatus(`已移除「${removed.name}」，剩余 ${state.items.length} 个`);
+    }
+    render();
+  });
   const drop = $('drop');
   drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
   drop.addEventListener('dragleave', () => drop.classList.remove('over'));
@@ -702,7 +750,7 @@
     }
   });
   $('btnClear').addEventListener('click', () => {
-    state.items = []; state.dirHandle = null; state.canRename = false;
+    state.items = []; state.canRename = false;
     $('fileInput').value = ''; $('dirInput').value = '';
     setStatus(''); render();
   });
@@ -729,11 +777,11 @@
           await it.handle.move(it.newName);
         } else {
           const blob = await it.file.arrayBuffer();
-          const nh = await state.dirHandle.getFileHandle(it.newName, { create: true });
+          const nh = await it.dirHandle.getFileHandle(it.newName, { create: true });
           const w = await nh.createWritable();
           await w.write(blob);
           await w.close();
-          await state.dirHandle.removeEntry(it.name);
+          await it.dirHandle.removeEntry(it.name);
         }
         ok++;
       } catch (e) { fail++; }
