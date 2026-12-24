@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>素材改名助手 · 本地批量重命名</title>
+<style>
+  :root {
+    --bg: #f6f7f9;
+    --card: #ffffff;
+    --text: #1c2026;
+    --muted: #6b7280;
+    --border: #e5e7eb;
+    --accent: #2563eb;
+    --accent-hover: #1d4ed8;
+    --danger: #dc2626;
+    --danger-bg: #fef2f2;
+    --ok: #059669;
+    --ok-bg: #ecfdf5;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 32px 20px 64px; }
+  header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 24px; }
+  h1 { margin: 0 0 6px; font-size: 24px; letter-spacing: -0.02em; }
+  .sub { color: var(--muted); margin: 0; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: var(--ok-bg); color: var(--ok);
+    border: 1px solid #a7f3d0; border-radius: 999px;
+    padding: 5px 12px; font-size: 12px; white-space: nowrap;
+  }
+  .card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 12px; padding: 20px; margin-bottom: 16px;
+  }
+  .drop {
+    border: 2px dashed #cbd5e1; border-radius: 10px; padding: 28px 20px;
+    text-align: center; transition: border-color .15s, background .15s;
+  }
+  .drop.over { border-color: var(--accent); background: #eff6ff; }
+  .drop p { margin: 0 0 14px; color: var(--muted); }
+  .actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+  button {
+    font: inherit; cursor: pointer; border-radius: 8px; padding: 9px 16px;
+    border: 1px solid var(--border); background: #fff; color: var(--text);
+  }
+  button:hover:not(:disabled) { border-color: #9ca3af; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover:not(:disabled) { background: var(--accent-hover); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .row { display: flex; gap: 14px; flex-wrap: wrap; align-items: flex-end; }
+  .field { display: flex; flex-direction: column; gap: 5px; min-width: 150px; }
+  .field.grow { flex: 1; min-width: 260px; }
+  label { font-size: 12px; font-weight: 600; color: var(--muted); }
+  input, select {
+    font: inherit; padding: 8px 10px; border: 1px solid var(--border);
+    border-radius: 8px; background: #fff; color: var(--text); width: 100%;
+  }
+  input:focus, select:focus { outline: 2px solid #bfdbfe; border-color: var(--accent); }
+  code { background: #f1f5f9; border-radius: 4px; padding: 1px 5px; font-size: 12px; }
+  .vars { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+  .vars button { padding: 3px 8px; font-size: 12px; color: var(--accent); border-color: #bfdbfe; background: #eff6ff; }
+  .vars button:hover { border-color: var(--accent); }
+  .bar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+  .bar h2 { margin: 0; font-size: 15px; }
+  .muted { color: var(--muted); font-size: 12px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--border); vertical-align: top; word-break: break-all; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; }
+  .new-name { font-weight: 600; color: var(--accent); }
+  tr.conflict .new-name { color: var(--danger); }
+  .meta { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .hint { font-size: 12px; color: var(--muted); margin: 10px 0 0; }
+  .status { margin-top: 12px; font-size: 13px; min-height: 20px; }
+  .status.err { color: var(--danger); }
+  .status.ok { color: var(--ok); }
+  .empty { text-align: center; color: var(--muted); padding: 28px 0; }
+  footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 24px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>素材改名助手</h1>
+      <p class="sub">录屏、课程、剪辑素材按日期和序号一键整理，顺带看时长与分辨率。</p>
+    </div>
+    <span class="badge">● 全程本地处理，文件不上传</span>
+  </header>
+
+  <div class="card">
+    <div class="drop" id="drop">
+      <p>把视频或任意素材拖到这里，或选择文件 / 文件夹</p>
+      <div class="actions">
+        <button class="primary" id="btnFiles">选择文件</button>
+        <button id="btnDir">选择文件夹（可就地改名）</button>
+      </div>
+      <input type="file" id="fileInput" multiple hidden>
+      <input type="file" id="dirInput" webkitdirectory multiple hidden>
+    </div>
+    <p class="hint">建议单批 ≤ 200 个文件、总体积 ≤ 500 MB。仅处理所选目录的第一层文件。</p>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <div class="field grow">
+        <label for="tpl">命名模板</label>
+        <input id="tpl" value="{date}_{seq}" spellcheck="false">
+        <div class="vars">
+          <button type="button" data-v="{date}">日期 {date}</button>
+          <button type="button" data-v="{seq}">序号 {seq}</button>
+          <button type="button" data-v="{name}">原名 {name}</button>
+          <button type="button" data-v="{duration}">时长 {duration}</button>
+          <button type="button" data-v="{width}x{height}">分辨率</button>
+        </div>
+      </div>
+      <div class="field">
+        <label for="dateFmt">日期格式</label>
+        <select id="dateFmt">
+          <option value="ymd">20261224</option>
+          <option value="dash">2026-12-24</option>
+          <option value="ymdhm">20261224_1930</option>
+          <option value="none">不带日期</option>
+        </select>
+      </div>
+      <div class="field" style="max-width:110px">
+        <label for="seqStart">序号起始</label>
+        <input id="seqStart" type="number" value="1" min="0" max="99999">
+      </div>
+      <div class="field" style="max-width:110px">
+        <label for="seqPad">序号位数</label>
+        <input id="seqPad" type="number" value="2" min="1" max="5">
+      </div>
+    </div>
+    <p class="hint">扩展名自动保留；模板里不必写 <code>{ext}</code>。若新文件名重复，会自动追加 <code>_2</code>、<code>_3</code>。</p>
+  </div>
+
+  <div class="card">
+    <div class="bar">
+      <h2>预览 <span class="muted" id="count"></span></h2>
+      <div class="actions">
+        <button id="btnZip" class="primary" disabled>打包下载 ZIP</button>
+        <button id="btnRename" disabled>就地重命名</button>
+        <button id="btnClear" disabled>清空</button>
+      </div>
+    </div>
+    <div id="tableWrap"><div class="empty">还没有文件，先选一些素材吧</div></div>
+    <div class="status" id="status"></div>
+  </div>
+
+  <footer>纯静态单页 · 无需账号 · 无服务器 · 可直接部署到 GitHub Pages / Vercel</footer>
+</div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const state = { items: [], dirHandle: null, canRename: false };
+
+  const pad = (n, len) => String(n).padStart(len, '0');
+  const fmtDate = (ts, fmt) => {
+    const d = new Date(ts);
+    const y = d.getFullYear(), m = pad(d.getMonth() + 1, 2), day = pad(d.getDate(), 2);
+    const h = pad(d.getHours(), 2), min = pad(d.getMinutes(), 2);
+    if (fmt === 'dash') return `${y}-${m}-${day}`;
+    if (fmt === 'ymdhm') return `${y}${m}${day}_${h}${min}`;
+    if (fmt === 'none') return '';
+    return `${y}${m}${day}`;
+  };
+  const fmtSize = b => b < 1024 ? b + ' B' : b < 1048576 ? (b / 1024).toFixed(1) + ' KB' : (b / 1048576).toFixed(1) + ' MB';
+  const fmtDur = s => {
+    if (!isFinite(s) || s <= 0) return '';
+    const m = Math.floor(s / 60), sec = Math.floor(s % 60);
+    return `${pad(m, 2)}:${pad(sec, 2)}`;
+  };
+  const safeName = s => s.replace(/[\\/:*?"<>|\r\n]/g, '_').trim();
+  const extOf = name => {
+    const i = name.lastIndexOf('.');
+    return i > 0 ? name.slice(i) : '';
+  };
+  const baseOf = name => {
+    const i = name.lastIndexOf('.');
+    return i > 0 ? name.slice(0, i) : name;
+  };
+
+  function setStatus(msg, kind = '') {
+    const el = $('status');
+    el.textContent = msg;
+    el.className = 'status ' + kind;
+  }
+
+  function readVideoMeta(file) {
+    return new Promise(resolve => {
+      if (!/^video\//.test(file.type) && !/\.(webm|mp4|mov|m4v|avi|mkv)$/i.test(file.name)) {
+        return resolve({});
+      }
+      const url = URL.createObjectURL(file);
+      const v = document.createElement('video');
+      v.preload = 'metadata';
+      const done = data => { URL.revokeObjectURL(url); v.removeAttribute('src'); resolve(data); };
+      v.onloadedmetadata = () => done({
+        duration: fmtDur(v.duration),
+        width: v.videoWidth,
+        height: v.videoHeight
+      });
+      v.onerror = () => done({});
+      v.src = url;
+    });
+  }
+
+  async function addEntries(entries, dirHandle = null) {
+    const items = [];
+    for (const entry of entries) {
+      const file = entry instanceof File ? entry : await entry.getFile();
+      items.push({
+        file,
+        handle: entry instanceof File ? null : entry,
+        name: file.name,
+        ext: extOf(file.name),
+        base: baseOf(file.name),
+        date: fmtDate(file.lastModified, $('dateFmt').value),
+        size: fmtSize(file.size),
+        duration: '',
+        width: 0,
+        height: 0
+      });
+    }
+    state.items = items;
+    state.dirHandle = dirHandle;
+    state.canRename = Boolean(dirHandle && items.every(i => i.handle));
+    if (items.length) {
+      setStatus('正在读取视频元数据…');
+      await Promise.all(items.map(async it => {
+        const meta = await readVideoMeta(it.file);
+        Object.assign(it, meta);
+      }));
+      setStatus(`已载入 ${items.length} 个文件${state.canRename ? '，可以就地重命名' : ''}`, 'ok');
+    } else {
+      setStatus('所选目录中没有文件');
+    }
+    render();
+  }
+
+  function computeNames() {
+    const tpl = $('tpl').value;
+    const start = Math.max(0, parseInt($('seqStart').value, 10) || 0);
+    const padLen = Math.min(5, Math.max(1, parseInt($('seqPad').value, 10) || 1));
+    const dateFmt = $('dateFmt').value;
+    const used = new Set();
+    state.items.forEach((it, idx) => {
+      const vars = {
+        '{date}': fmtDate(it.file.lastModified, dateFmt),
+        '{seq}': pad(start + idx, padLen),
+        '{name}': it.base,
+        '{duration}': it.duration || '',
+        '{width}': it.width || '',
+        '{height}': it.height || '',
+        '{width}x{height}': it.width ? `${it.width}x${it.height}` : ''
+      };
+      let stem = tpl.replace(/\{(date|seq|name|duration|width|height|widthxheight)\}/g, m => vars[m] || '');
+      stem = safeName(stem.replace(/\s*_\s*/g, '_').replace(/^_+|_+$/g, ''));
+      if (!stem) stem = it.base;
+      let candidate = stem + it.ext;
+      let n = 2;
+      while (used.has(candidate.toLowerCase())) {
+        candidate = `${stem}_${n}${it.ext}`;
+        n++;
+      }
+      used.add(candidate.toLowerCase());
+      it.newName = candidate;
+      it.conflict = candidate.toLowerCase() === it.name.toLowerCase();
+    });
+  }
+
+  function render() {
+    computeNames();
+    const items = state.items;
+    $('count').textContent = items.length ? `(${items.length} 个)` : '';
+    $('btnZip').disabled = !items.length;
+    $('btnRename').disabled = !(items.length && state.canRename);
+    $('btnClear').disabled = !items.length;
+    if (!items.length) {
+      $('tableWrap').innerHTML = '<div class="empty">还没有文件，先选一些素材吧</div>';
+      return;
+    }
+    const rows = items.map((it, i) => {
+      const info = [it.size, it.duration, it.width ? `${it.width}×${it.height}` : ''].filter(Boolean).join(' · ');
+      return `<tr class="${it.conflict ? 'conflict' : ''}">
+        <td class="meta">${i + 1}</td>
+        <td>${escapeHtml(it.name)}</td>
+        <td class="new-name">${escapeHtml(it.newName)}</td>
+        <td class="meta">${escapeHtml(info)}</td>
+      </tr>`;
+    }).join('');
+    $('tableWrap').innerHTML = `<table><thead><tr>
+      <th style="width:36px">#</th><th>原文件名</th><th>新文件名</th><th style="width:160px">信息</th>
+    </tr></thead><tbody>${rows}</tbody></table>`;
+  }
+
+  const escapeHtml = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  // ---- 零依赖 ZIP 打包（STORE 模式，不压缩）----
+  const crcTable = (() => {
+    const t = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      t[n] = c >>> 0;
+    }
+    return t;
+  })();
+  const crc32 = bytes => {
+    let c = 0xffffffff;
+    for (let i = 0; i < bytes.length; i++) c = crcTable[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const dosTime = d => (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+  const dosDate = d => ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+
+  async function makeZip(items) {
+    const enc = new TextEncoder();
+    const parts = [], central = [];
+    let offset = 0;
+    for (const it of items) {
+      const nameBytes = enc.encode(it.newName);
+      const data = new Uint8Array(await it.file.arrayBuffer());
+      const crc = crc32(data);
+      const time = dosTime(new Date()), date = dosDate(new Date());
+      const local = new Uint8Array(30 + nameBytes.length);
+      const lv = new DataView(local.buffer);
+      lv.setUint32(0, 0x04034b50, true);
+      lv.setUint16(4, 20, true);
+      lv.setUint16(6, 0x0800, true); // UTF-8 文件名
+      lv.setUint16(8, 0, true);      // STORE
+      lv.setUint16(10, time, true);
+      lv.setUint16(12, date, true);
+      lv.setUint32(14, crc, true);
+      lv.setUint32(18, data.length, true);
+      lv.setUint32(22, data.length, true);
+      lv.setUint16(26, nameBytes.length, true);
+      local.set(nameBytes, 30);
+      parts.push(local, data);
+
+      const cd = new Uint8Array(46 + nameBytes.length);
+      const cv = new DataView(cd.buffer);
+      cv.setUint32(0, 0x02014b50, true);
+      cv.setUint16(4, 20, true);
+      cv.setUint16(6, 20, true);
+      cv.setUint16(8, 0x0800, true);
+      cv.setUint16(10, 0, true);
+      cv.setUint16(12, time, true);
+      cv.setUint16(14, date, true);
+      cv.setUint32(16, crc, true);
+      cv.setUint32(20, data.length, true);
+      cv.setUint32(24, data.length, true);
+      cv.setUint16(28, nameBytes.length, true);
+      cv.setUint32(42, offset, true);
+      cd.set(nameBytes, 46);
+      central.push(cd);
+      offset += local.length + data.length;
+    }
+    const cdSize = central.reduce((s, c) => s + c.length, 0);
+    const end = new Uint8Array(22);
+    const ev = new DataView(end.buffer);
+    ev.setUint32(0, 0x06054b50, true);
+    ev.setUint16(8, items.length, true);
+    ev.setUint16(10, items.length, true);
+    ev.setUint32(12, cdSize, true);
+    ev.setUint32(16, offset, true);
+    return new Blob([...parts, ...central, end], { type: 'application/zip' });
+  }
+
+  function download(blob, name) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  }
+
+  // ---- 事件绑定 ----
+  ['tpl', 'dateFmt', 'seqStart', 'seqPad'].forEach(id => $(id).addEventListener('input', render));
+  document.querySelectorAll('.vars button').forEach(b =>
+    b.addEventListener('click', () => { $('tpl').value += b.dataset.v; render(); })
+  );
+  $('btnFiles').addEventListener('click', () => $('fileInput').click());
+  $('btnDir').addEventListener('click', () => {
+    if (window.showDirectoryPicker) {
+      window.showDirectoryPicker({ mode: 'readwrite' })
+        .then(async handle => {
+          const entries = [];
+          for await (const entry of handle.values()) if (entry.kind === 'file') entries.push(entry);
+          await addEntries(entries, handle);
+        })
+        .catch(e => { if (e.name !== 'AbortError') setStatus('读取目录失败：' + e.message, 'err'); });
+    } else {
+      $('dirInput').click();
+    }
+  });
+  $('fileInput').addEventListener('change', e => addEntries([...e.target.files]));
+  $('dirInput').addEventListener('change', e => addEntries([...e.target.files]));
+  const drop = $('drop');
+  drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', async e => {
+    e.preventDefault();
+    drop.classList.remove('over');
+    const items = [...e.dataTransfer.items];
+    const entries = items.map(i => i.webkitGetAsEntry()).filter(Boolean);
+    if (entries.length) {
+      const files = [];
+      const readDir = async reader => {
+        let batch;
+        while ((batch = await new Promise(r => reader.readEntries(r, () => r([])))).length) {
+          for (const en of batch) {
+            if (en.isFile) files.push(await new Promise((r, j) => en.file(r, j)));
+            else if (en.isDirectory) await readDir(en.createReader());
+          }
+        }
+      };
+      for (const en of entries) {
+        if (en.isFile) files.push(await new Promise((r, j) => en.file(r, j)));
+        else if (en.isDirectory) await readDir(en.createReader());
+      }
+      await addEntries(files);
+    } else {
+      await addEntries([...e.dataTransfer.files]);
+    }
+  });
+  $('btnClear').addEventListener('click', () => {
+    state.items = []; state.dirHandle = null; state.canRename = false;
+    $('fileInput').value = ''; $('dirInput').value = '';
+    setStatus(''); render();
+  });
+  $('btnZip').addEventListener('click', async () => {
+    $('btnZip').disabled = true;
+    setStatus('正在打包…');
+    try {
+      const blob = await makeZip(state.items);
+      download(blob, 'renamed_' + Date.now() + '.zip');
+      setStatus(`已打包 ${state.items.length} 个文件`, 'ok');
+    } catch (e) {
+      setStatus('打包失败：' + e.message, 'err');
+    } finally {
+      $('btnZip').disabled = false;
+    }
+  });
+  $('btnRename').addEventListener('click', async () => {
+    $('btnRename').disabled = true;
+    let ok = 0, fail = 0;
+    for (const it of state.items) {
+      if (it.conflict) continue;
+      try {
+        if (typeof it.handle.move === 'function') {
+          await it.handle.move(it.newName);
+        } else {
+          const blob = await it.file.arrayBuffer();
+          const nh = await state.dirHandle.getFileHandle(it.newName, { create: true });
+          const w = await nh.createWritable();
+          await w.write(blob);
+          await w.close();
+          await state.dirHandle.removeEntry(it.name);
+        }
+        ok++;
+      } catch (e) { fail++; }
+    }
+    setStatus(`就地重命名完成：成功 ${ok} 个${fail ? '，失败 ' + fail + ' 个' : ''}`, fail ? 'err' : 'ok');
+    $('btnRename').disabled = false;
+  });
+})();
+</script>
+</body>
+</html>
