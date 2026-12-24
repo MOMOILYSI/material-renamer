@@ -194,15 +194,203 @@
     el.className = 'status ' + kind;
   }
 
-  function readVideoMeta(file) {
-    return new Promise(resolve => {
-      if (!/^video\//.test(file.type) && !/\.(webm|mp4|mov|m4v|avi|mkv)$/i.test(file.name)) {
-        return resolve({});
+  // ---- 容器头解析：不依赖浏览器解码，直接读 MP4/MOV 与 WebM/MKV 的时长/分辨率 ----
+  const dvOf = bytes => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const readAscii = (bytes, off, len) => {
+    let s = '';
+    for (let i = 0; i < len; i++) s += String.fromCharCode(bytes[off + i]);
+    return s;
+  };
+
+  function parseMp4(bytes) {
+    const dv = dvOf(bytes), len = bytes.length, out = {};
+    const walk = (start, end, onBox) => {
+      let p = start;
+      while (p + 8 <= end) {
+        let size = dv.getUint32(p);
+        const type = readAscii(bytes, p + 4, 4);
+        let head = 8;
+        if (size === 1) {
+          if (p + 16 > end) break;
+          size = Number(dv.getBigUint64(p + 8));
+          head = 16;
+        } else if (size === 0) {
+          size = end - p;
+        }
+        if (size < head || p + size > end) break;
+        onBox(type, p + head, p + size);
+        p += size;
       }
+    };
+    walk(0, len, (type, s, e) => {
+      if (type !== 'moov') return;
+      walk(s, e, (t2, s2, e2) => {
+        if (t2 === 'mvhd') {
+          const ver = bytes[s2];
+          const tsOff = ver === 1 ? s2 + 20 : s2 + 12;
+          const durOff = ver === 1 ? s2 + 24 : s2 + 16;
+          if (durOff + (ver === 1 ? 8 : 4) <= e2) {
+            const ts = dv.getUint32(tsOff);
+            const dur = ver === 1 ? Number(dv.getBigUint64(durOff)) : dv.getUint32(durOff);
+            if (ts > 0 && dur > 0) out.duration = fmtDur(dur / ts);
+          }
+        } else if (t2 === 'trak') {
+          let w = 0, h = 0;
+          walk(s2, e2, (t3, s3, e3) => {
+            if (t3 !== 'tkhd') return;
+            const ver = bytes[s3];
+            const off = ver === 1 ? s3 + 88 : s3 + 76;
+            if (off + 8 <= e3) {
+              w = Math.round(dv.getUint32(off) / 65536);
+              h = Math.round(dv.getUint32(off + 4) / 65536);
+            }
+          });
+          if (w > 0 && h > 0) { out.width = w; out.height = h; }
+        }
+      });
+    });
+    return out;
+  }
+
+  function readEbmlId(bytes, pos) {
+    const first = bytes[pos];
+    let mask = 0x80, n = 1;
+    while (n <= 4 && !(first & mask)) { mask >>= 1; n++; }
+    if (n > 4 || pos + n > bytes.length) return null;
+    let val = BigInt(first);
+    for (let i = 1; i < n; i++) val = (val << 8n) | BigInt(bytes[pos + i]);
+    return { id: val, next: pos + n };
+  }
+
+  function readEbmlSize(bytes, pos) {
+    const first = bytes[pos];
+    let mask = 0x80, n = 1;
+    while (n <= 8 && !(first & mask)) { mask >>= 1; n++; }
+    if (n > 8 || pos + n > bytes.length) return null;
+    let val = BigInt(first & (mask - 1));
+    for (let i = 1; i < n; i++) val = (val << 8n) | BigInt(bytes[pos + i]);
+    return { value: val, unknown: val === (1n << BigInt(7 * n)) - 1n, next: pos + n };
+  }
+
+  function readUintBE(bytes, s, e) {
+    let v = 0;
+    for (let i = s; i < e; i++) v = v * 256 + bytes[i];
+    return v;
+  }
+
+  function parseEbml(bytes) {
+    const dv = dvOf(bytes), len = bytes.length, out = {};
+    let pos = 0;
+    while (pos < len) {
+      const id = readEbmlId(bytes, pos); if (!id) break;
+      const sz = readEbmlSize(bytes, id.next); if (!sz) break;
+      const s = sz.next, e = sz.unknown ? len : Math.min(len, s + Number(sz.value));
+      if (id.id === 0x18538067n) { parseSegment(s, e); break; }
+      if (e <= s) break;
+      pos = e;
+    }
+    function parseSegment(start, end) {
+      let p = start;
+      while (p < end) {
+        const id = readEbmlId(bytes, p); if (!id) break;
+        const sz = readEbmlSize(bytes, id.next); if (!sz) break;
+        const s = sz.next, e = sz.unknown ? end : Math.min(end, s + Number(sz.value));
+        if (e <= s) break;
+        if (id.id === 0x1549A966n) parseInfo(s, e);
+        else if (id.id === 0x1654AE6Bn) parseTracks(s, e);
+        p = e;
+      }
+    }
+    function parseInfo(start, end) {
+      let p = start, scale = 1000000, dur = 0;
+      while (p < end) {
+        const id = readEbmlId(bytes, p); if (!id) break;
+        const sz = readEbmlSize(bytes, id.next); if (!sz) break;
+        const s = sz.next, e = Math.min(end, s + Number(sz.value));
+        if (id.id === 0x2AD7B1n) scale = readUintBE(bytes, s, e) || 1000000;
+        else if (id.id === 0x4489n) {
+          const d = e - s === 4 ? dv.getFloat32(s) : e - s === 8 ? dv.getFloat64(s) : 0;
+          if (isFinite(d) && d > 0) dur = d * scale / 1e9;
+        }
+        if (e <= s) break;
+        p = e;
+      }
+      if (dur > 0) out.duration = fmtDur(dur);
+    }
+    function parseTracks(start, end) {
+      let p = start;
+      while (p < end) {
+        const id = readEbmlId(bytes, p); if (!id) break;
+        const sz = readEbmlSize(bytes, id.next); if (!sz) break;
+        const s = sz.next, e = sz.unknown ? end : Math.min(end, s + Number(sz.value));
+        if (e <= s) break;
+        if (id.id === 0xAEn && !out.width) parseTrackEntry(s, e);
+        p = e;
+      }
+    }
+    function parseTrackEntry(start, end) {
+      let p = start;
+      while (p < end) {
+        const id = readEbmlId(bytes, p); if (!id) break;
+        const sz = readEbmlSize(bytes, id.next); if (!sz) break;
+        const s = sz.next, e = sz.unknown ? end : Math.min(end, s + Number(sz.value));
+        if (e <= s) break;
+        if (id.id === 0xE0n && !out.width) parseVideo(s, e);
+        p = e;
+      }
+    }
+    function parseVideo(start, end) {
+      let p = start;
+      while (p < end) {
+        const id = readEbmlId(bytes, p); if (!id) break;
+        const sz = readEbmlSize(bytes, id.next); if (!sz) break;
+        const s = sz.next, e = Math.min(end, s + Number(sz.value));
+        if (id.id === 0xB0n) out.width = readUintBE(bytes, s, e);
+        else if (id.id === 0xBAn) out.height = readUintBE(bytes, s, e);
+        if (e <= s) break;
+        p = e;
+      }
+    }
+    return out;
+  }
+
+  async function readVideoMeta(file) {
+    if (!/^video\//.test(file.type) && !/\.(webm|mp4|mov|m4v|avi|mkv|m4a)$/i.test(file.name)) return {};
+    let meta = {};
+    try {
+      const head = new Uint8Array(await file.slice(0, Math.min(file.size, 2 * 1024 * 1024)).arrayBuffer());
+      if (head.length >= 12) {
+        const fourcc = readAscii(head, 4, 4);
+        const isMp4 = /\.(mp4|mov|m4v|m4a)$/i.test(file.name) || ['ftyp', 'moov', 'wide', 'free', 'mdat', 'skip'].includes(fourcc);
+        const isEbml = head[0] === 0x1A && head[1] === 0x45 && head[2] === 0xDF && head[3] === 0xA3;
+        if (isMp4) {
+          meta = parseMp4(head);
+          const tailStart = Math.max(0, file.size - 2 * 1024 * 1024);
+          if ((!meta.duration || !meta.width) && tailStart > 0 && tailStart < file.size) {
+            const tail = new Uint8Array(await file.slice(tailStart).arrayBuffer());
+            meta = { ...parseMp4(tail), ...meta };
+          }
+        } else if (isEbml || /\.(webm|mkv)$/i.test(file.name)) {
+          meta = parseEbml(head);
+        }
+      }
+    } catch (_) {}
+    if (meta.duration && meta.width) return meta;
+    const viaVideo = await new Promise(resolve => {
       const url = URL.createObjectURL(file);
       const v = document.createElement('video');
       v.preload = 'metadata';
-      const done = data => { URL.revokeObjectURL(url); v.removeAttribute('src'); resolve(data); };
+      v.muted = true;
+      let settled = false;
+      const done = data => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        URL.revokeObjectURL(url);
+        v.removeAttribute('src');
+        resolve(data);
+      };
+      const timer = setTimeout(() => done({}), 4000);
       v.onloadedmetadata = () => done({
         duration: fmtDur(v.duration),
         width: v.videoWidth,
@@ -211,6 +399,7 @@
       v.onerror = () => done({});
       v.src = url;
     });
+    return { ...viaVideo, ...meta };
   }
 
   async function addEntries(entries, dirHandle = null) {
@@ -239,7 +428,11 @@
         const meta = await readVideoMeta(it.file);
         Object.assign(it, meta);
       }));
-      setStatus(`已载入 ${items.length} 个文件${state.canRename ? '，可以就地重命名' : ''}`, 'ok');
+      const missing = items.filter(it =>
+        (/^video\//.test(it.file.type) || /\.(webm|mp4|mov|m4v|avi|mkv)$/i.test(it.name)) &&
+        (!it.duration || !it.width)
+      ).length;
+      setStatus(`已载入 ${items.length} 个文件${missing ? `（${missing} 个未能读出时长/分辨率）` : ''}${state.canRename ? '，可以就地重命名' : ''}`, missing ? '' : 'ok');
     } else {
       setStatus('所选目录中没有文件');
     }
@@ -262,7 +455,9 @@
         '{height}': it.height || '',
         '{width}x{height}': it.width ? `${it.width}x${it.height}` : ''
       };
-      let stem = tpl.replace(/\{(date|seq|name|duration|width|height|widthxheight)\}/g, m => vars[m] || '');
+      let stem = tpl
+        .replace(/\{width\}x\{height\}/g, it.width ? `${it.width}x${it.height}` : '')
+        .replace(/\{(date|seq|name|duration|width|height)\}/g, m => vars[m] || '');
       stem = safeName(stem.replace(/\s*_\s*/g, '_').replace(/^_+|_+$/g, ''));
       if (!stem) stem = it.base;
       let candidate = stem + it.ext;
